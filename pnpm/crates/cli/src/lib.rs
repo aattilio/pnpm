@@ -480,6 +480,33 @@ fn configure_cli_args(args: &mut CliArgs) -> miette::Result<()> {
     Ok(())
 }
 
+/// Whether a command may retain its packument caches at exit. Commands
+/// that spawn a user process (`dlx`, `create`, `exec`, `run`, bare script
+/// shortcuts, `deploy` when a deploy script exists, `with`, `install-test`,
+/// pipelines) are excluded: their install finishes before the user's
+/// process runs, and that process may be long-lived, so the cache must
+/// free on drop.
+fn retains_packument_caches(command: &cli_args::cli_command::CliCommand) -> bool {
+    use cli_args::cli_command::CliCommand;
+    !matches!(
+        command,
+        CliCommand::Deploy(_)
+            | CliCommand::Dlx(_)
+            | CliCommand::Create(_)
+            | CliCommand::Exec(_)
+            | CliCommand::External(_)
+            | CliCommand::Run(_)
+            | CliCommand::With(_)
+            | CliCommand::Test(_)
+            | CliCommand::InstallTest(_)
+            | CliCommand::Start(_)
+            | CliCommand::Stop(_)
+            | CliCommand::Restart(_)
+            | CliCommand::Tasks(_)
+            | CliCommand::Pipeline(_),
+    )
+}
+
 fn run_cli_command(
     args: CliArgs,
     invocation: &cli_args::pre_command::Invocation,
@@ -492,6 +519,9 @@ fn run_cli_command(
     // command leaves running outlives pnpm as it would outlive the command
     // run without pnpm, whether it succeeded or failed.
     pnpm_executor::arm_process_tree_cleanup();
+    if retains_packument_caches(&args.command) {
+        pnpm_resolving_npm_resolver::retain_packument_caches_at_exit();
+    }
     let result = block_on_runtime(
         "pacquet-main",
         args.run(invocation, config_overrides, typed_command, preloaded_config),
