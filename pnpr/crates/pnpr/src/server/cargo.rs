@@ -92,12 +92,18 @@ use axum::{
         DefaultBodyLimit,
         Path,
         RawQuery,
+        Request,
         State,
     },
     http::{
         HeaderMap,
+        HeaderValue,
         StatusCode,
         header,
+    },
+    middleware::{
+        self,
+        Next,
     },
     response::{
         IntoResponse,
@@ -152,18 +158,18 @@ const INDEX_CONFIG_LIMIT: usize = 64 * 1024;
 /// `.`, so it can never collide with a crate's own entry.
 const INDEX_CONFIG_KEY: &str = "config.json";
 
-pub(super) fn resolver_routes() -> Router<AppState> {
+pub(super) fn resolver_routes(state: &AppState) -> Router<AppState> {
     let mut router = Router::new();
     for base in mount_bases(ECOSYSTEM) {
         router = router
             .route(&format!("{base}/index/{{a}}/{{b}}"), get(get_index_file))
             .route(&format!("{base}/index/{{a}}/{{b}}/{{c}}"), get(get_index_file));
     }
-    router
+    router.layer(middleware::from_fn_with_state(state.clone(), cargo_auth_challenge))
 }
 
-pub(super) fn routes() -> Router<AppState> {
-    let mut router = resolver_routes();
+pub(super) fn routes(state: &AppState) -> Router<AppState> {
+    let mut router = resolver_routes(state);
     for base in mount_bases(ECOSYSTEM) {
         router = router
             .route(&format!("{base}/index/config.json"), get(get_index_config))
@@ -183,7 +189,44 @@ pub(super) fn routes() -> Router<AppState> {
             .route(&format!("{base}/api/v1/crates/{{name}}/{{version}}/yank"), delete(delete_yank))
             .route(&format!("{base}/api/v1/crates/{{name}}/{{version}}/unyank"), put(put_unyank));
     }
-    router
+    router.layer(middleware::from_fn_with_state(state.clone(), cargo_auth_challenge))
+}
+
+/// On a 401, tell `cargo` where to send the user to log in, the way the npm
+/// surface's `WWW-Authenticate: Bearer` does: `Cargo login_url="<base>/me"`
+/// on the base the client addressed, for a registry that is not publicly
+/// readable.
+async fn cargo_auth_challenge(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let path = request.uri().path().to_owned();
+    let mut response = next.run(request).await;
+    if response.status() == StatusCode::UNAUTHORIZED
+        && let Some(challenge) = login_challenge(&state, &path)
+        && let Ok(value) = HeaderValue::from_str(&challenge)
+    {
+        response.headers_mut().insert(header::WWW_AUTHENTICATE, value);
+    }
+    response
+}
+
+/// The `WWW-Authenticate` value for a 401 under the Cargo base, when the
+/// addressed registry requires authentication. `None` for a publicly readable
+/// registry or a path outside the Cargo surface.
+fn login_challenge(state: &AppState, path: &str) -> Option<String> {
+    let rest = path.strip_prefix(&ECOSYSTEM.base_path())?;
+    let registry = rest
+        .strip_prefix("/~")
+        .and_then(|tail| tail.split('/').next())
+        .filter(|name| !name.is_empty());
+    let target = addressed_registry(state, registry, ECOSYSTEM)?;
+    if !registry_requires_auth(state, &target, ECOSYSTEM) {
+        return None;
+    }
+    let base = registry_endpoint(state, ECOSYSTEM, registry);
+    Some(format!(r#"Cargo login_url="{base}/me""#))
 }
 
 /// `cargo search`'s default page size, which is also what crates.io returns

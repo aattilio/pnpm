@@ -35,7 +35,7 @@ impl LocalRegistry {
     pub(crate) fn attach(&mut self, state: &AppState, routing: &RoutingSnapshot) {
         self.graph_generation = routing.generation;
         self.state = Arc::downgrade(&state.inner);
-        self.router = local_registry_router(&state.inner.config, routing);
+        self.router = local_registry_router(state, &state.inner.config, routing);
     }
 
     /// Stored `(graph, grants)` revision stamp for the lockfile verdict cache,

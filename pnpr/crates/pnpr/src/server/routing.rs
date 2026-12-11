@@ -345,7 +345,7 @@ fn surface_routes(
         router = pipeline_routes(state, router);
     }
     if surfaces.registry {
-        router = registry_routes(router);
+        router = registry_routes(router, state);
     }
 
     router
@@ -353,7 +353,7 @@ fn surface_routes(
 
 /// Mount the npm-compatible registry surface and every other ecosystem. The
 /// stored graph can gain an ecosystem at any time, so all are mounted.
-fn registry_routes(router: Router<AppState>) -> Router<AppState> {
+fn registry_routes(router: Router<AppState>, state: &AppState) -> Router<AppState> {
     let npm = npm_registry_routes();
     // One publish transaction for packages of any ecosystem. It answers here
     // rather than inside the npm surface.
@@ -374,7 +374,7 @@ fn registry_routes(router: Router<AppState>) -> Router<AppState> {
         );
     router
         .nest(&Ecosystem::Npm.base_path(), account_routes().merge(npm))
-        .merge(cargo::routes())
+        .merge(cargo::routes(state))
         .merge(maven::routes())
         .merge(pypi::routes())
         .merge(oci::routes())
@@ -520,11 +520,15 @@ fn staged_routes(router: Router<AppState>, base: &str) -> Router<AppState> {
         .route(&path("/-/stage/{id}/tarball"), get(staged::get_staged_tarball))
 }
 
-pub(super) fn local_registry_router(config: &Config, routing: &RoutingConfig) -> Router<AppState> {
+pub(super) fn local_registry_router(
+    state: &AppState,
+    config: &Config,
+    routing: &RoutingConfig,
+) -> Router<AppState> {
     if !config.features.registry.enabled {
         return Router::new();
     }
-    let router = cargo::resolver_routes().merge(pypi::resolver_routes());
+    let router = cargo::resolver_routes(state).merge(pypi::resolver_routes());
     if routing.registries.has_ecosystem(Ecosystem::Npm) {
         let mut packages = Router::new();
         for base in ["", "/~{registry}"] {
