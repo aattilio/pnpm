@@ -78,20 +78,39 @@ use crate::{
     registry_url::normalize_registry_url,
 };
 
+mod cargo_credentials;
 mod classic_login;
 mod error;
 mod host;
 mod prompt;
 mod web_login;
 
+use cargo_credentials::record_cargo_login;
 use classic_login::classic_login;
 use web_login::{
     WebLoginFlowError,
     web_login,
 };
 
-/// Inputs to [`login`]. The retry / timeout knobs come from pnpm's
-/// `fetchRetries` / `fetchTimeout` config and drive the web-auth poll.
+/// The retry / timeout knobs [`login`] passes to the web-auth flow, from
+/// pnpm's `fetchRetries` / `fetchTimeout` config.
+pub struct FetchKnobs {
+    pub retries: u32,
+    pub retry_factor: u32,
+    pub retry_mintimeout: u64,
+    pub retry_maxtimeout: u64,
+    pub timeout: u64,
+}
+
+/// A `--cargo-registry` request: also record the token in Cargo's
+/// `credentials.toml` under the table `registry` maps to.
+pub struct CargoLogin<'a> {
+    pub registry: &'a str,
+    /// `CARGO_HOME` (or `<home>/.cargo`), where `credentials.toml` lives.
+    pub home: &'a Path,
+}
+
+/// Inputs to [`login`].
 pub struct LoginOptions<'a> {
     /// The `--registry` value; `None` falls back to [`DEFAULT_REGISTRY`].
     pub registry: Option<&'a str>,
@@ -100,11 +119,10 @@ pub struct LoginOptions<'a> {
     pub scope: Option<&'a str>,
     /// pnpm's `configDir`, holding `auth.ini` and the global `config.yaml`.
     pub config_dir: &'a Path,
-    pub fetch_retries: u32,
-    pub fetch_retry_factor: u32,
-    pub fetch_retry_mintimeout: u64,
-    pub fetch_retry_maxtimeout: u64,
-    pub fetch_timeout: u64,
+    /// The `--cargo-registry` request, if any. `None` leaves Cargo's
+    /// credential files untouched.
+    pub cargo: Option<CargoLogin<'a>>,
+    pub fetch: FetchKnobs,
 }
 
 /// The full capability set [`login`] requires from its host. The blanket impl
@@ -179,13 +197,13 @@ where
     }
 
     let fetch_options = WebAuthFetchOptions {
-        timeout: Some(opts.fetch_timeout),
+        timeout: Some(opts.fetch.timeout),
         retry: Some(WebAuthRetryOptions {
-            factor: Some(f64::from(opts.fetch_retry_factor)),
-            max_timeout: Some(opts.fetch_retry_maxtimeout),
-            min_timeout: Some(opts.fetch_retry_mintimeout),
+            factor: Some(f64::from(opts.fetch.retry_factor)),
+            max_timeout: Some(opts.fetch.retry_maxtimeout),
+            min_timeout: Some(opts.fetch.retry_mintimeout),
             randomize: None,
-            retries: Some(opts.fetch_retries),
+            retries: Some(opts.fetch.retries),
         }),
     };
 
@@ -201,6 +219,9 @@ where
     };
 
     record_login::<Sys>(&opts, &registry, &token)?;
+    if let Some(cargo) = &opts.cargo {
+        record_cargo_login::<Sys>(Some(cargo.home), cargo.registry, &token)?;
+    }
 
     // A registry from an untrusted `.npmrc` / `--registry` can embed
     // `user:pass@` credentials or terminal escape sequences, so redact and
