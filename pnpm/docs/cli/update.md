@@ -120,7 +120,7 @@ project, like `pnpm update -r`. It only takes effect inside a real workspace
 (`pnpm-workspace.yaml` present); outside a workspace it has no effect. An
 explicit `--recursive` / `--no-recursive` flag overrides the setting.
 
-Can also be set with the `RECURSIVE_UPDATE` environment variable or the
+Can also be set with the `PNPM_CONFIG_RECURSIVE_UPDATE` environment variable or the
 `recursiveUpdate` key in `pnpm-workspace.yaml`.
 
 ```sh

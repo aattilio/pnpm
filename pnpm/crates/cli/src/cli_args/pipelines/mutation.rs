@@ -332,14 +332,18 @@ pub(crate) struct UpdatePipeline {
 /// but only within a real workspace (a directory containing
 /// `pnpm-workspace.yaml`). An explicit `--recursive` / `--no-recursive`
 /// flag on the command line always takes precedence.
-fn apply_recursive_update_default(cfg: &mut Config, recursion: RecursionState, config_root: &Path) {
-    let recursion_was_explicit =
-        matches!(recursion, RecursionState::Enabled | RecursionState::Disabled);
+fn apply_recursive_update_default(cfg: &mut Config, recursion: RecursionState) {
+    let recursion_was_explicit = match recursion {
+        RecursionState::Unspecified => false,
+        RecursionState::Enabled | RecursionState::Disabled => true,
+    };
     if !recursion_was_explicit
         && !cfg.recursive
         && cfg.recursive_update
-        && cfg.workspace_dir.is_some()
-        && config_root.join("pnpm-workspace.yaml").exists()
+        && cfg.workspace_dir
+            .as_ref()
+            .map(|workspace_dir| workspace_dir.join("pnpm-workspace.yaml"))
+            .is_some_and(|path| path.exists())
     {
         cfg.recursive = true;
     }
@@ -350,7 +354,7 @@ impl UpdatePipeline {
         self.args.update_config_dependencies::<Reporter>(self.cfg, &self.config_root).await?;
         let root_config = (&*self.manifest_path, &mut *self.cfg, &*self.config_root);
         prepare_root_config::<Reporter>(root_config, (false, RuntimePolicy::Config(false))).await?;
-        apply_recursive_update_default(self.cfg, self.recursion, &self.config_root);
+        apply_recursive_update_default(self.cfg, self.recursion);
         let mut family = select_install_family::<Reporter>(
             self.cfg,
             &self.prefix,
